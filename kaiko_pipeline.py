@@ -1,27 +1,20 @@
 from io import BytesIO
+import re
 from urllib.parse import urljoin
+from pathlib import Path
 from bs4 import BeautifulSoup
 import pandas as pd
-import requests
+import time
 
-# Base configuration for Princeton DSS sandbox
-BASE_URL = 'https://vpn.princeton.edu/https/sandbox-dss1.lib.princeton.edu/Kaiko/'
-SESSION = requests.Session()
-
-# Active browser session tokens (verified working)
-SESSION.cookies.set(
-    'GP_SESSION_CK',
-    'cguAIlucsUbPqiZ6Ij8Gii6TmGcJVHZ7',
-    domain='vpn.princeton.edu',
-)
-SESSION.cookies.set(
-    'SESSID', '649e6feb-ad94-4232-8eda-ea5c3b2c36b7', domain='vpn.princeton.edu'
-)
+from vpn_test import BASE_URL, SESSION, load_browser_cookies
 
 # Sandbox folder layout
 # Kaiko/trades/btso/spot/ --> usdtbrl, usdtars, usdtmxn
 # Kaiko/trades/merc/spot/ --> usdtbrl, usdcbrl
 # Kaiko/trades/bnce/spot/ --> usdtbrl, 
+
+OUTPUT_DIR = Path(__file__).resolve().parent / "data" / "raw" / "kaiko"
+
 
 TARGETS = [
     # Bitso (btso) spot pairs
@@ -33,126 +26,226 @@ TARGETS = [
     {'exchange': 'merc', 'pair': 'usdcbrl'},
     # Binance (bnce) spot pairs
     {'exchange': 'bnce', 'pair': 'usdtbrl'},
+    {'exchange': 'bnce', 'pair': 'usdtars'},
+    {'exchange': 'bnce', 'pair': 'usdtmxn'},
+    {'exchange': 'bnce', 'pair': 'usdcmxn'},
 ]
+
+DTYPES = {
+    "id": "string",
+    "exchange": "string",
+    "symbol": "string",
+    "price": "float64",
+    "amount": "float64",
+    "sell": "boolean",
+}
+
+
+def get_response(url, retries=3):
+    """Fetch a URL with retries."""
+
+    for attempt in range(retries):
+        try:
+            response = SESSION.get(url, timeout=(15, 180))
+            response.raise_for_status()
+            return response
+
+        except Exception as e:
+            print(f"  Attempt {attempt + 1}/{retries}: {e}")
+
+            if attempt < retries - 1:
+                time.sleep(2 ** attempt)
+
+    raise RuntimeError(f"Failed to download: {url}")
 
 
 def get_monthly_partition_urls(pair_folder_url):
-  """Scrapes the pair root folder to extract valid monthly subdirectories
+    """Find valid YYYY-MM monthly subdirectories."""
 
-  (e.g., '2024-04/'), preventing infinite recursive crawling traps.
-  """
-  partition_urls = []
-  try:
-    res = SESSION.get(pair_folder_url)
-    if res.status_code != 200:
-      return partition_urls
+    response = get_response(pair_folder_url)
+    soup = BeautifulSoup(response.text, "html.parser")
 
-    soup = BeautifulSoup(res.text, 'html.parser')
-    for link in soup.find_all('a'):
-      href = link.get('href', '')
-      # Match standard YYYY-MM subfolders
-      if href and href.endswith('/') and '-' in href and len(href.strip('/')) >= 7:
-        full_sub_url = urljoin(pair_folder_url, href)
-        partition_urls.append(full_sub_url)
-  except Exception as e:
-    print(f'  ❌ Error fetching partitions for {pair_folder_url}: {e}')
+    partition_urls = set()
 
-  return partition_urls
+    for link in soup.find_all("a"):
+        href = link.get("href", "")
+
+        if re.fullmatch(r"\d{4}-\d{2}/", href):
+            partition_urls.add(urljoin(pair_folder_url, href))
+
+    return sorted(partition_urls)
 
 
 def get_files_in_partition(partition_url):
-  """Extracts all .csv or .gz data files sitting inside a monthly partition folder."""
-  file_urls = []
-  try:
-    res = SESSION.get(partition_url)
-    if res.status_code != 200:
-      return file_urls
+    """Find CSV and GZIP files within a monthly folder."""
 
-    soup = BeautifulSoup(res.text, 'html.parser')
-    for link in soup.find_all('a'):
-      href = link.get('href', '')
-      if href and href.endswith(('.csv', '.gz')):
-        full_file_url = urljoin(partition_url, href)
-        file_urls.append(full_file_url)
-  except Exception as e:
-    print(f'  ❌ Error reading partition {partition_url}: {e}')
+    response = get_response(partition_url)
+    soup = BeautifulSoup(response.text, "html.parser")
 
-  return file_urls
+    file_urls = set()
+
+    for link in soup.find_all("a"):
+        href = link.get("href", "")
+
+        if href.endswith((".csv", ".gz")):
+            file_urls.add(urljoin(partition_url, href))
+
+    return sorted(file_urls)
 
 
-def load_kaiko_panel(targets):
-  panel_data = {}
+def download_partition(partition_url, output_path):
+    """Download and save a single monthly partition."""
 
-  for target in targets:
-    exch = target['exchange']
-    pair = target['pair']
-    pair_folder_url = f'{BASE_URL}trades/{exch}/spot/{pair}/'
+    file_urls = get_files_in_partition(partition_url)
 
-    print(f'Processing -> Exchange: {exch.upper()} | Pair: {pair}')
+    if not file_urls:
+        raise RuntimeError("No trade files found.")
 
-    # Step 1: Get monthly folders
-    partition_urls = get_monthly_partition_urls(pair_folder_url)
-    if not partition_urls:
-      print('  ⚠️ No monthly partitions found.')
-      continue
-
-    print(f'  📁 Found {len(partition_urls)} monthly folders. Gathering files...')
-
-    # Step 2: Collect all file URLs across partitions
-    all_file_urls = []
-    for p_url in partition_urls:
-      all_file_urls.extend(get_files_in_partition(p_url))
-
-    if not all_file_urls:
-      print('  ⚠️ No trade files found inside monthly partitions.')
-      continue
-
-    print(f'  📥 Downloading {len(all_file_urls)} data chunks...')
-
-    # Step 3: Stream and parse chunks into memory
     chunk_dfs = []
-    for file_url in all_file_urls:
-      file_res = SESSION.get(file_url)
-      if file_res.status_code == 200:
-        is_compressed = file_url.endswith('.gz')
-        compression_type = 'gzip' if is_compressed else None
+
+    for i, file_url in enumerate(file_urls, start=1):
+
+        print(f"    Downloading chunk {i}/{len(file_urls)}")
+
+        response = get_response(file_url)
+
+        compression = (
+            "gzip" if file_url.endswith(".gz") else None
+        )
 
         df = pd.read_csv(
-            BytesIO(file_res.content),
-            compression=compression_type,
-            dtype={
-                'id': 'string',
-                'exchange': 'string',
-                'symbol': 'string',
-                'price': 'float64',
-                'amount': 'float64',
-                'sell': 'boolean',
-            },
+            BytesIO(response.content),
+            compression=compression,
+            dtype=DTYPES,
         )
+
         chunk_dfs.append(df)
 
-    # Step 4: Concatenate and index by UTC timestamp
-    if chunk_dfs:
-          master_df = pd.concat(chunk_dfs, ignore_index=True)
-          master_df['timestamp'] = pd.to_datetime(
-              master_df['date'], unit='ms', utc=True
-          )
-          master_df.set_index('timestamp', inplace=True)
-          master_df.sort_index(inplace=True)
+        del response
 
-          # 💡 Save directly to disk as a compressed Parquet file
-          file_name = f'{exch}_{pair}_trades.parquet'
-          master_df.to_parquet(file_name, compression='snappy')
-          print(
-              f'  💾 Saved {len(master_df):,} rows to disk: {file_name}\n'
-          )
+    # Combine only one month's data
+    master_df = pd.concat(chunk_dfs, ignore_index=True)
+    chunk_dfs.clear()
 
-          # Free up RAM immediately after saving
-          del master_df
-          chunk_dfs.clear()
+    # Convert timestamps to UTC
+    master_df["timestamp"] = pd.to_datetime(
+        master_df["date"],
+        unit="ms",
+        utc=True,
+    )
 
-  return panel_data
+    master_df.set_index("timestamp", inplace=True)
+    master_df.sort_index(inplace=True)
+
+    # Save to a temporary file first.
+    # Prevent incomplete downloads from appearing complete.
+    temp_path = output_path.with_suffix(".parquet.tmp")
+
+    master_df.to_parquet(
+        temp_path,
+        compression="snappy",
+    )
+
+    temp_path.replace(output_path)
+
+    n_rows = len(master_df)
+
+    del master_df
+
+    return n_rows
 
 
-if __name__ == '__main__':
-  dataset_panel = load_kaiko_panel(TARGETS)
+def load_kaiko_panel(targets, start_month=None, end_month=None):
+    """Download monthly Kaiko partitions to local storage."""
+
+    load_browser_cookies(SESSION)
+
+    panel_data = {}
+    failed_partitions = []
+
+    for target in targets:
+
+        exch = target["exchange"]
+        pair = target["pair"]
+
+        print(f"\nProcessing: {exch.upper()} | {pair}")
+
+        pair_folder_url = (
+            f"{BASE_URL}trades/{exch}/spot/{pair}/"
+        )
+
+        output_folder = OUTPUT_DIR / exch / pair
+        output_folder.mkdir(parents=True, exist_ok=True)
+
+        panel_data[(exch, pair)] = []
+
+        try:
+            partition_urls = get_monthly_partition_urls(
+                pair_folder_url
+            )
+        except Exception as e:
+            print(f"  Failed to list partitions: {e}")
+            failed_partitions.append((exch, pair, "listing"))
+            continue
+
+        print(f"  Found {len(partition_urls)} monthly folders.")
+
+        for partition_url in partition_urls:
+
+            month = partition_url.rstrip("/").split("/")[-1]
+
+            # Optional date filters
+            if start_month and month < start_month:
+                continue
+
+            if end_month and month > end_month:
+                continue
+
+            output_path = output_folder / f"{month}.parquet"
+
+            # Resume without redownloading completed months
+            if output_path.exists():
+                print(f"  Skipping {month}: already downloaded.")
+                panel_data[(exch, pair)].append(output_path)
+                continue
+
+            print(f"  Processing {month}...")
+
+            try:
+                n_rows = download_partition(
+                    partition_url,
+                    output_path,
+                )
+
+                panel_data[(exch, pair)].append(output_path)
+
+                size_mb = output_path.stat().st_size / 1024**2
+
+                print(
+                    f"  Saved {n_rows:,} rows | "
+                    f"{size_mb:.2f} MB"
+                )
+
+            except Exception as e:
+                print(f"  Failed {month}: {e}")
+                failed_partitions.append((exch, pair, month))
+
+    print("\nDownload summary")
+
+    for (exch, pair), paths in panel_data.items():
+        print(f"  {exch}/{pair}: {len(paths)} monthly files")
+
+    if failed_partitions:
+        print("\nFailed partitions:")
+
+        for partition in failed_partitions:
+            print(f"  {partition}")
+
+    print(f"\nData directory: {OUTPUT_DIR}")
+
+    return panel_data
+
+
+if __name__ == "__main__":
+
+    dataset_panel = load_kaiko_panel(TARGETS)
