@@ -11,7 +11,7 @@ from vpn_test import BASE_URL, SESSION, load_browser_cookies
 # Sandbox folder layout
 # Kaiko/trades/btso/spot/ --> usdtbrl, usdtars, usdtmxn
 # Kaiko/trades/merc/spot/ --> usdtbrl, usdcbrl
-# Kaiko/trades/bnce/spot/ --> usdtbrl, 
+# Kaiko/trades/binc/spot/ --> usdtbrl, 
 
 OUTPUT_DIR = Path(__file__).resolve().parent / "data" / "raw" / "kaiko"
 
@@ -21,14 +21,17 @@ TARGETS = [
     {'exchange': 'btso', 'pair': 'usdtars'},
     {'exchange': 'btso', 'pair': 'usdtbrl'},
     {'exchange': 'btso', 'pair': 'usdtmxn'},
+
     # Mercado Bitcoin (merc) spot pairs
     {'exchange': 'merc', 'pair': 'usdtbrl'},
     {'exchange': 'merc', 'pair': 'usdcbrl'},
-    # Binance (bnce) spot pairs
-    {'exchange': 'bnce', 'pair': 'usdtbrl'},
-    {'exchange': 'bnce', 'pair': 'usdtars'},
-    {'exchange': 'bnce', 'pair': 'usdtmxn'},
-    {'exchange': 'bnce', 'pair': 'usdcmxn'},
+
+    # Binance (binc) spot pairs
+    {'exchange': 'binc', 'pair': 'usdtbrl'},
+    {'exchange': 'binc', 'pair': 'usdtars'},
+    {'exchange': 'binc', 'pair': 'usdcbrl'},
+    {'exchange': 'binc', 'pair': 'usdtmxn'},
+    {'exchange': 'binc', 'pair': 'usdcmxn'},
 ]
 
 DTYPES = {
