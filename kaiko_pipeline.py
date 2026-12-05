@@ -13,8 +13,7 @@ from vpn_test import BASE_URL, SESSION, load_browser_cookies
 # Kaiko/trades/merc/spot/ --> usdtbrl, usdcbrl
 # Kaiko/trades/binc/spot/ --> usdtbrl, 
 
-OUTPUT_DIR = Path(__file__).resolve().parent / "data" / "raw" / "kaiko"
-
+OUTPUT_DIR = Path("/scratch/network/ma3930/thesis/data/raw/kaiko")
 
 TARGETS = [
     # Bitso (btso) spot pairs
@@ -51,6 +50,13 @@ def get_response(url, retries=3):
         try:
             response = SESSION.get(url, timeout=(15, 180))
             response.raise_for_status()
+
+            if not response.url.startswith(BASE_URL):
+                raise RuntimeError(
+                    "Authentication expired. Log into Kaiko "
+                    "again using Firefox on Adroit."
+                )
+
             return response
 
         except Exception as e:
@@ -157,6 +163,49 @@ def download_partition(partition_url, output_path):
 
     return n_rows
 
+def is_partition_complete(partition_url, output_path):
+    """Check whether saved data covers the available source dates."""
+
+    if not output_path.exists():
+        return False
+
+    try:
+        file_urls = get_files_in_partition(partition_url)
+
+        expected_dates = set()
+
+        for url in file_urls:
+            match = re.search(
+                r"\d{4}-\d{2}-\d{2}",
+                url
+            )
+
+            if match:
+                expected_dates.add(match.group())
+
+        if not expected_dates:
+            return False
+
+        df = pd.read_parquet(output_path, columns=[])
+
+        actual_dates = set(
+            df.index.strftime("%Y-%m-%d")
+        )
+
+        missing_dates = expected_dates - actual_dates
+
+        if missing_dates:
+            print(
+                f"  Incomplete: {len(actual_dates)}/"
+                f"{len(expected_dates)} source days covered."
+            )
+            return False
+
+        return True
+
+    except Exception as e:
+        print(f"  Validation failed: {e}")
+        return False
 
 def load_kaiko_panel(targets, start_month=None, end_month=None):
     """Download monthly Kaiko partitions to local storage."""
@@ -173,9 +222,18 @@ def load_kaiko_panel(targets, start_month=None, end_month=None):
 
         print(f"\nProcessing: {exch.upper()} | {pair}")
 
-        pair_folder_url = (
-            f"{BASE_URL}trades/{exch}/spot/{pair}/"
-        )
+        market = target.get("market", "spot")
+
+        if market:
+            pair_folder_url = (
+                f"{BASE_URL}trades/{exch}/{market}/{pair}/"
+            )
+        else:
+            pair_folder_url = (
+                f"{BASE_URL}trades/{exch}/{pair}/"
+            )
+
+        print(f"  Source: {pair_folder_url}")
 
         output_folder = OUTPUT_DIR / exch / pair
         output_folder.mkdir(parents=True, exist_ok=True)
@@ -207,10 +265,14 @@ def load_kaiko_panel(targets, start_month=None, end_month=None):
             output_path = output_folder / f"{month}.parquet"
 
             # Resume without redownloading completed months
-            if output_path.exists():
-                print(f"  Skipping {month}: already downloaded.")
+            # Resume only if the existing partition is complete
+            if is_partition_complete(partition_url, output_path):
+                print(f"  Skipping {month}: verified date coverage.")
                 panel_data[(exch, pair)].append(output_path)
                 continue
+
+            if output_path.exists():
+                print(f"  Redownloading incomplete month: {month}")
 
             print(f"  Processing {month}...")
 
