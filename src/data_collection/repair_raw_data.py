@@ -9,6 +9,8 @@ import gc
 import pandas as pd
 import pyarrow.parquet as pq
 import kaiko_pipeline as kp
+import calendar
+from datetime import date, timedelta
 
 
 # --------------------------------------------------
@@ -25,7 +27,7 @@ LOG_DIR = Path(
 
 LOG_FILE = LOG_DIR / "repair_log.csv"
 
-
+'''
 TARGETS = {
     "binc": [
         "usdtbrl",
@@ -43,6 +45,12 @@ TARGETS = {
         "usdtbrl",
         "usdcbrl",
     ],
+}
+'''
+
+# temp
+TARGETS = {
+    "binc": ["usdtbrl"]
 }
 
 # None means use all available source months.
@@ -211,6 +219,41 @@ def repair_partition(exchange, pair, partition_url):
     try:
 
         source_dates = get_source_dates(partition_url)
+
+        # Independent calendar validation for Binance USDT/BRL
+        if exchange == "binc" and pair == "usdtbrl":
+            year, month_num = map(int, month.split("-"))
+
+            first_day = date(year, month_num, 1)
+            last_day = date(
+                year,
+                month_num,
+                calendar.monthrange(year, month_num)[1]
+            )
+
+            # Market listing date
+            first_day = max(first_day, date(2020, 10, 13))
+
+            # Exclude today because its daily file may not be ready
+            last_day = min(
+                last_day,
+                datetime.now(timezone.utc).date() - timedelta(days=1)
+            )
+
+            expected_calendar_dates = {
+                (first_day + timedelta(days=i)).isoformat()
+                for i in range((last_day - first_day).days + 1)
+            }
+
+            missing_source_dates = expected_calendar_dates - source_dates
+
+            if missing_source_dates:
+                raise RuntimeError(
+                    f"Incomplete source listing: "
+                    f"{len(source_dates)} days discovered; "
+                    f"{len(missing_source_dates)} expected days missing. "
+                    f"Missing: {sorted(missing_source_dates)}"
+                )
 
         if target.exists():
 
