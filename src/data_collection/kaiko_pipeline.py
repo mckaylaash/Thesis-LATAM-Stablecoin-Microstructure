@@ -6,6 +6,8 @@ from bs4 import BeautifulSoup
 import pandas as pd
 import time
 
+import calendar
+from datetime import datetime, date, timedelta, timezone
 from vpn_test import BASE_URL, SESSION, load_browser_cookies
 
 # Sandbox folder layout
@@ -104,18 +106,71 @@ def get_monthly_partition_urls(pair_folder_url):
 
 
 def get_files_in_partition(partition_url):
-    """Find CSV and GZIP files within a monthly folder."""
 
+    # Deterministic discovery for Binance USDT/BRL
+    if "/trades/binc/spot/usdtbrl/" in partition_url:
+
+        month = partition_url.rstrip("/").split("/")[-1]
+        year, month_num = map(int, month.split("-"))
+
+        first_day = date(year, month_num, 1)
+
+        last_day = date(
+            year,
+            month_num,
+            calendar.monthrange(year, month_num)[1]
+        )
+
+        # Binance USDT/BRL listing date
+        first_day = max(
+            first_day,
+            date(2020, 10, 13)
+        )
+
+        # Exclude the current unfinished UTC day
+        last_day = min(
+            last_day,
+            datetime.now(timezone.utc).date()
+            - timedelta(days=1)
+        )
+
+        file_urls = []
+
+        current_day = first_day
+
+        while current_day <= last_day:
+
+            filename = (
+                "trades_binc_spot_usdtbrl_"
+                f"{current_day.isoformat()}.csv.gz"
+            )
+
+            file_urls.append(
+                urljoin(partition_url, filename)
+            )
+
+            current_day += timedelta(days=1)
+
+        return file_urls
+
+    # Standard directory discovery for all other markets
     response = get_response(partition_url)
-    soup = BeautifulSoup(response.text, "html.parser")
+
+    soup = BeautifulSoup(
+        response.text,
+        "html.parser"
+    )
 
     file_urls = set()
 
     for link in soup.find_all("a"):
+
         href = link.get("href", "")
 
         if href.endswith((".csv", ".gz")):
-            file_urls.add(urljoin(partition_url, href))
+            file_urls.add(
+                urljoin(partition_url, href)
+            )
 
     return sorted(file_urls)
 

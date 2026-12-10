@@ -54,8 +54,8 @@ TARGETS = {
 }
 
 # None means use all available source months.
-START_MONTH = None
-END_MONTH = None
+START_MONTH = "2026-05"
+END_MONTH = "2026-05"
 
 
 LOG_FIELDS = [
@@ -398,9 +398,13 @@ def run_repair():
                 + f"trades/{exchange}/spot/{pair}/"
             )
 
-            partitions = kp.get_monthly_partition_urls(
-                pair_url
-            )
+            if START_MONTH and START_MONTH == END_MONTH:
+                partitions = [f"{pair_url}{START_MONTH}/"]
+            else:
+                partitions = kp.get_monthly_partition_urls(pair_url)
+
+            if not partitions:
+                raise RuntimeError(f"No monthly partitions found: {pair_url}")
 
             for partition_url in partitions:
 
