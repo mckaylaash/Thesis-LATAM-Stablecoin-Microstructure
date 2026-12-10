@@ -25,7 +25,7 @@ LOG_DIR = Path(
 
 LOG_FILE = LOG_DIR / "repair_log.csv"
 
-'''
+
 TARGETS = {
     "binc": [
         "usdtbrl",
@@ -48,15 +48,7 @@ TARGETS = {
 # None means use all available source months.
 START_MONTH = None
 END_MONTH = None
-'''
 
-# temp
-TARGETS = {
-    "binc": ["usdtbrl"],
-}
-
-START_MONTH = "2024-05"
-END_MONTH = "2024-07"
 
 LOG_FIELDS = [
     "timestamp",

@@ -43,24 +43,42 @@ DTYPES = {
 }
 
 
+class AuthenticationError(RuntimeError):
+    pass
+
+
 def get_response(url, retries=3):
-    """Fetch a URL with retries."""
 
     for attempt in range(retries):
-        try:
-            response = SESSION.get(url, timeout=(15, 180))
-            response.raise_for_status()
 
-            if not response.url.startswith(BASE_URL):
-                raise RuntimeError(
-                    "Authentication expired. Log into Kaiko "
-                    "again using Firefox on Adroit."
+        try:
+            response = SESSION.get(
+                url,
+                timeout=(15, 180),
+            )
+
+            if (
+                response.status_code in (401, 403)
+                or not response.url.startswith(BASE_URL)
+            ):
+                raise AuthenticationError(
+                    "Authentication expired. "
+                    "Log into Kaiko again using Firefox on Adroit."
                 )
+
+            response.raise_for_status()
 
             return response
 
+        except AuthenticationError:
+            raise
+
         except Exception as e:
-            print(f"  Attempt {attempt + 1}/{retries}: {e}")
+
+            print(
+                f"  Attempt {attempt + 1}/{retries}: {e}",
+                flush=True,
+            )
 
             if attempt < retries - 1:
                 time.sleep(2 ** attempt)
