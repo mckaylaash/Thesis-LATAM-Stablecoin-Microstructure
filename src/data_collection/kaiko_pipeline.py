@@ -104,6 +104,11 @@ def get_monthly_partition_urls(pair_folder_url):
 
     return sorted(partition_urls)
 
+# Documented missing source files.
+# Confirmed via directory listing and HTTP 404 on 2026-12-10.
+KNOWN_MISSING_SOURCE_DATES = {
+    ("binc", "usdtbrl"): {"2026-05-31"}
+}
 
 def get_files_in_partition(partition_url):
 
@@ -139,15 +144,16 @@ def get_files_in_partition(partition_url):
         current_day = first_day
 
         while current_day <= last_day:
+            day_string = current_day.isoformat()
 
-            filename = (
-                "trades_binc_spot_usdtbrl_"
-                f"{current_day.isoformat()}.csv.gz"
-            )
-
-            file_urls.append(
-                urljoin(partition_url, filename)
-            )
+            if day_string not in KNOWN_MISSING_SOURCE_DATES.get(
+                ("binc", "usdtbrl"), set()
+            ):
+                filename = (
+                    "trades_binc_spot_usdtbrl_"
+                    + f"{day_string}.csv.gz"
+                )
+                file_urls.append(urljoin(partition_url, filename))
 
             current_day += timedelta(days=1)
 

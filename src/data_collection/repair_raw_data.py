@@ -245,6 +245,12 @@ def repair_partition(exchange, pair, partition_url):
                 for i in range((last_day - first_day).days + 1)
             }
 
+            known_missing = kp.KNOWN_MISSING_SOURCE_DATES.get(
+                (exchange, pair), set()
+            )
+
+            expected_calendar_dates -= known_missing
+
             missing_source_dates = expected_calendar_dates - source_dates
 
             if missing_source_dates:
@@ -254,7 +260,6 @@ def repair_partition(exchange, pair, partition_url):
                     f"{len(missing_source_dates)} expected days missing. "
                     f"Missing: {sorted(missing_source_dates)}"
                 )
-
         if target.exists():
 
             old_rows = get_row_count(target)
