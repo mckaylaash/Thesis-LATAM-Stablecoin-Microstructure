@@ -54,8 +54,8 @@ TARGETS = {
 }
 
 # None means use all available source months.
-START_MONTH = "2026-05"
-END_MONTH = "2026-05"
+START_MONTH = "2024-11"
+END_MONTH = "2024-11"
 
 
 LOG_FIELDS = [

@@ -106,8 +106,12 @@ def get_monthly_partition_urls(pair_folder_url):
 
 # Documented missing source files.
 # Confirmed via directory listing and HTTP 404 on 2026-12-10.
+# Source files unavailable as of 2026-12-10.
 KNOWN_MISSING_SOURCE_DATES = {
-    ("binc", "usdtbrl"): {"2026-05-31"}
+    ("binc", "usdtbrl"): {
+        "2024-11-14",
+        "2026-05-31",
+    }
 }
 
 def get_files_in_partition(partition_url):
